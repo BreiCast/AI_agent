@@ -345,19 +345,32 @@ def load_index(index_dir: Path) -> Tuple[faiss.Index, List[Dict[str, Any]]]:
 
 
 def search(index: faiss.Index, meta: List[Dict[str, Any]], query: str, top_k: int = TOP_K) -> List[Dict[str, Any]]:
+    if top_k < 1:
+        raise ValueError("top_k must be at least 1")
+
     q_emb = embed_texts([query])
     faiss.normalize_L2(q_emb)
     D, I = index.search(q_emb, max(top_k * 4, top_k))  # over-retrieve, then MMR
-    candidates = [meta[i] for i in I[0] if i >= 0]
-    # MMR re-ranking
-    selected: List[int] = []
-    cand_vecs = embed_texts([c["text"] for c in candidates])
+
+    candidate_indices = [int(i) for i in I[0] if i >= 0 and i < len(meta)]
+    if not candidate_indices:
+        return []
+
+    candidates = [meta[i] for i in candidate_indices]
+
+    # Use stored embeddings instead of re-embedding candidate text to reduce latency and costs
+    if hasattr(index, "reconstruct_batch"):
+        cand_vecs = np.array(index.reconstruct_batch(candidate_indices), dtype=np.float32)
+    else:  # pragma: no cover - fallback for older FAISS versions
+        cand_vecs = np.array([index.reconstruct(i) for i in candidate_indices], dtype=np.float32)
+
     faiss.normalize_L2(cand_vecs)
     q = q_emb[0]
 
     def sim(a: np.ndarray, b: np.ndarray) -> float:
         return float(np.dot(a, b))
 
+    selected: List[int] = []
     while len(selected) < min(top_k, len(candidates)):
         best_i, best_score = -1, -1.0
         for i in range(len(candidates)):
