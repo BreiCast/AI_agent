@@ -6,7 +6,7 @@ Run with: uvicorn app:app --reload
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import HTMLResponse
 from starlette.templating import Jinja2Templates
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from pathlib import Path
 import script
 
@@ -23,7 +23,7 @@ _meta = None
 
 class QuestionRequest(BaseModel):
     question: str
-    top_k: int = 6
+    top_k: int = Field(default=6, ge=1, le=50)
 
 
 class QuestionResponse(BaseModel):
@@ -62,6 +62,9 @@ async def ask_question(req: QuestionRequest):
     """Ask a question and get an answer with sources."""
     if not req.question.strip():
         raise HTTPException(status_code=400, detail="Question cannot be empty")
+
+    if req.top_k < 1:
+        raise HTTPException(status_code=400, detail="top_k must be at least 1")
     
     # Load index if not already loaded
     global _index, _meta
